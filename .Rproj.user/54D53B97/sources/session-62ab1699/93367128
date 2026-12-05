@@ -3,9 +3,9 @@
     "path": "C:/Users/huffa/OneDrive/EC 422, 522/ec422_ps5_Huff/ec422_ps5_Huff.R",
     "project_path": "ec422_ps5_Huff.R",
     "type": "r_source",
-    "hash": "0",
+    "hash": "4195410665",
     "contents": "",
-    "dirty": true,
+    "dirty": false,
     "created": 1796256267911.0,
     "source_on_save": false,
     "relative_order": 1,
@@ -17,11 +17,11 @@
         "scrollLine": "251"
     },
     "folds": "",
-    "lastKnownWriteTime": 1796489969,
+    "lastKnownWriteTime": 1796492463,
     "encoding": "UTF-8",
     "collab_server": "",
     "source_window": "",
-    "last_content_update": 1796492422507,
+    "last_content_update": 1796492463474,
     "read_only": false,
     "read_only_alternatives": []
 }
