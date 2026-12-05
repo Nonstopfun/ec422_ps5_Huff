@@ -1,7 +1,7 @@
 {
     "id": "93367128",
-    "path": null,
-    "project_path": null,
+    "path": "C:/Users/huffa/OneDrive/EC 422, 522/ec422_ps5_Huff/ec422_ps5_Huff.R",
+    "project_path": "ec422_ps5_Huff.R",
     "type": "r_source",
     "hash": "0",
     "contents": "",
@@ -13,15 +13,15 @@
         "tempName": "Untitled1",
         "source_window_id": "",
         "Source": "Source",
-        "cursorPosition": "353,39",
-        "scrollLine": "332"
+        "cursorPosition": "262,25",
+        "scrollLine": "251"
     },
     "folds": "",
-    "lastKnownWriteTime": 7308609269595599471,
-    "encoding": "",
+    "lastKnownWriteTime": 1796489969,
+    "encoding": "UTF-8",
     "collab_server": "",
     "source_window": "",
-    "last_content_update": 1796489489395,
+    "last_content_update": 1796490117417,
     "read_only": false,
     "read_only_alternatives": []
 }

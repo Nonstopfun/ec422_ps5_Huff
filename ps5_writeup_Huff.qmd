@@ -1,0 +1,253 @@
+---
+title: "Problem Set 5"
+author: "Jarrett Huff"
+date: today
+format:
+  html:
+    toc: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+**GitHub repo:** <https://github.com/Nonstopfun/ec422_ps5_Huff>
+
+```{r}
+library(tidyverse)
+library(fpp3)
+library(pROC)
+
+dm_row <- function(label, x) {
+  tibble(Comparison = label,
+         `DM statistic` = round(unname(x$statistic), 3),
+         `p-value` = signif(x$p.value, 3))
+}
+pct_cut <- function(rmse, base) round(100 * (1 - rmse / base), 1)
+```
+
+## Penalized Regression
+
+### Data and sample means
+
+```{r}
+fm <- read_csv("data/fredmd_transformed.csv", show_col_types = FALSE)
+dim(fm)
+
+fm_u <- fm |>
+  mutate(y_next = lead(UNRATE)) |>
+  filter(!is.na(y_next))
+y <- fm_u$y_next
+train <- fm_u$date < as.Date("1979-12-01")
+val   <- fm_u$date >= as.Date("1979-12-01") & fm_u$date < as.Date("1989-12-01")
+
+tibble(Sample = c("Training (1960-1979)", "Validation (1980-1989)"),
+       `Mean change in unemployment` = c(mean(y[train]), mean(y[val]))) |>
+  knitr::kable(digits = 4)
+```
+
+The mean monthly change is `r round(mean(y[train]), 3)` percentage points in the training sample and `r round(mean(y[val]), 3)` in the validation sample. Both are small relative to the size of typical monthly changes. Both means are close to zero. A positive mean means the unemployment rate drifted up on average, and a negative mean means it drifted down. Over the training sample the rate therefore `r if (mean(y[train]) > 0) "rose" else "fell"` slightly on average, and over the validation sample it `r if (mean(y[val]) > 0) "rose" else "fell"` slightly. In both samples the level of the unemployment rate was roughly stable apart from the business cycle, so a forecast of "no change" is a reasonable baseline.
+
+### Choosing lambda on the validation sample
+
+```{r}
+validation <- readRDS("results/validation.rds")
+lams <- readRDS("results/lambdas.rds")
+
+ggplot(validation, aes(lambda, rmse, color = method)) +
+  geom_line() + scale_x_log10() +
+  labs(title = "Validation RMSE, 1980-1989", x = "lambda (log scale)",
+       y = "RMSE", color = NULL) +
+  theme_minimal()
+
+lams
+```
+
+The chosen values are $\lambda =$ `r signif(lams["lasso"], 3)` for the lasso and $\lambda =$ `r signif(lams["ridge"], 3)` for ridge.
+
+When $\lambda$ is very large, all coefficients are shrunk to (or near) zero, so the forecast is essentially the sample mean of the target. The model ignores the predictors, underfits, and the validation RMSE flattens out at a high level. When $\lambda$ is very small, the model is close to OLS with 121 predictors and only about 240 training observations. It fits noise in the training sample and overfits, so the coefficients are unstable and the out-of-sample RMSE is worse. The best forecasts come from an intermediate $\lambda$ that balances bias and variance.
+
+The plot confirms this. At very large $\lambda$ both methods flatten out near an RMSE of about 0.207 (lasso) and 0.206 (ridge), which is the intercept-only forecast. At very small $\lambda$ the RMSE rises to about 0.204 for the lasso and 0.224 for ridge, and ridge is worse because it keeps all 121 predictors at nearly OLS size. The minimum is about 0.179 for each method. Ridge needs a much larger $\lambda$ than the lasso, because it shrinks all coefficients smoothly and never sets any to zero, while the lasso also performs variable selection.
+
+### Which variables does the lasso select?
+
+```{r}
+kept <- readRDS("results/kept.rds")
+kept |> head(10) |> knitr::kable(digits = 4)
+nrow(kept)
+```
+
+The lasso keeps **`r nrow(kept)` of the 121 series**. The five largest parameters (in absolute value) are on `r paste(kept$series[1:5], collapse = ", ")`. From the FRED-MD appendix, the five series are:
+
+- **USTPU** (coefficient about $-0.096$): All Employees, Trade, Transportation & Utilities, transformation 5 (growth rate).
+- **NDMANEMP** ($-0.049$): All Employees, Nondurable goods, transformation 5 (growth rate).
+- **IPMAT** ($-0.028$): Industrial Production, Materials, transformation 5 (growth rate).
+- **HOUSTW** ($-0.023$): Housing Starts, West, transformation 4 (log level).
+- **CUSR0000SAS** ($+0.022$): CPI, Services, transformation 6 (change in the monthly inflation rate).
+
+The negative signs on employment, industrial production and housing starts make sense: faster growth in jobs, output or construction today predicts a smaller rise (or a fall) in the unemployment rate next month. The positive sign on CPI services is less intuitive, since an acceleration of services inflation is usually associated with a tighter labor market, and its coefficient is small, so I would not read much into it. **UNRATE itself is not among the 19 kept series.** The lasso prefers other series, such as employment growth, which carry the same information.
+
+### The horse race
+
+```{r}
+unrate_results <- readRDS("results/unrate_results.rds")
+n_kept_df <- readRDS("results/n_kept_df.rds")
+dm_unrate <- readRDS("results/dm_unrate.rds")
+
+unrate_results |> knitr::kable(digits = 4)
+```
+
+The test sample runs from January 1990 to December 2019, which is `r nrow(n_kept_df)` forecasts. The model with the lowest RMSE is **`r unrate_results$Model[which.min(unrate_results$RMSE)]`**, and it reduces the RMSE relative to the AR(1) by **`r pct_cut(min(unrate_results$RMSE), unrate_results$RMSE[1])`%**. Ridge also improves on the AR(1), reducing the RMSE by `r pct_cut(unrate_results$RMSE[2], unrate_results$RMSE[1])`%, but by less than the lasso. The MAE gives the same ranking (lasso, then ridge, then AR(1)).
+
+```{r}
+dm_row("AR(1) vs. lasso", dm_unrate) |> knitr::kable()
+```
+
+The Diebold–Mariano p-value is `r signif(dm_unrate$p.value, 3)`, so at the 5% level we `r if (dm_unrate$p.value < 0.05) "reject" else "cannot reject"` the null that the AR(1) and the lasso are equally accurate. A positive statistic means the AR(1) has larger squared errors. The DM statistic is `r round(unname(dm_unrate$statistic), 2)`, and the positive sign means the AR(1) has larger squared errors. The lasso is significantly more accurate than the AR(1) at the 1% level, so its improvement is unlikely to be luck in this test sample.
+
+```{r}
+ggplot(n_kept_df, aes(date, n_kept)) +
+  geom_line() +
+  labs(title = "Number of series kept by the lasso", x = NULL, y = "Series kept") +
+  theme_minimal()
+```
+
+The number of series kept ranges from `r min(n_kept_df$n_kept)` to `r max(n_kept_df$n_kept)`. The count starts at `r n_kept_df$n_kept[1]` and drifts down to `r tail(n_kept_df$n_kept, 1)` by the end of the sample, with an average of about `r round(mean(n_kept_df$n_kept), 1)`. It is therefore not exactly constant, but it stays in a fairly narrow band of about 15 to 24 out of 121 series, and the lasso always selects a sparse model. A stable count does not show that the *same* series are chosen each time. The identity of the selected predictors may change as the sample grows, so the choice of variables is only moderately stable.
+
+### Sparse vs. dense: housing starts
+
+```{r}
+pen <- readRDS("results/penalized_race.rds")
+pen |> knitr::kable(digits = 4)
+```
+
+For unemployment, the RMSEs are AR(1) `r round(pen$RMSE_AR[1], 3)`, ridge `r round(pen$RMSE_ridge[1], 3)` and lasso `r round(pen$RMSE_lasso[1], 3)`. For housing starts, they are AR(1) `r round(pen$RMSE_AR[2], 3)`, ridge `r round(pen$RMSE_ridge[2], 3)` and lasso `r round(pen$RMSE_lasso[2], 3)`. For housing starts, ridge is much worse than the AR(1): its RMSE is about `r round(100 * (pen$RMSE_ridge[2] / pen$RMSE_AR[2] - 1), 0)`% higher. The lasso is about the same as the AR(1), slightly better (`r pct_cut(pen$RMSE_lasso[2], pen$RMSE_AR[2])`% lower RMSE). For unemployment, ridge and the lasso both beat the AR(1), and the lasso wins.
+
+Housing starts are in logs, which are very persistent, so this month's value is by far the best predictor of next month's. That makes it a sparse problem: one predictor carries almost all the signal. Ridge shrinks all coefficients toward zero by the same logic, including the coefficient on this month's housing starts, which should be close to 1. It cannot leave that one coefficient large while still shrinking the other 120, so its forecasts are biased toward the mean. The lasso can set most coefficients to exactly zero and leave the important one largely intact, and the unpenalized AR(1) puts the whole coefficient on the lagged value. For unemployment, the target is a change, with no single dominant predictor and many series each adding a little, which is a dense problem and suits ridge.
+
+## Peak Electricity Demand
+
+```{r}
+elec <- vic_elec |>
+  index_by(Date = as_date(Time)) |>
+  summarise(Peak = max(Demand) / 1000,
+            Temp = max(Temperature),
+            Holiday = any(Holiday)) |>
+  mutate(Day = wday(Date, label = TRUE),
+         Lag1 = lag(Peak, 1),
+         Lag7 = lag(Peak, 7),
+         TempLag1 = lag(Temp, 1)) |>
+  filter(!is.na(Lag7)) |>
+  as_tibble()
+
+ggplot(elec, aes(Temp, Peak)) +
+  geom_point(alpha = 0.5) +
+  labs(title = "Daily peak demand vs. maximum temperature",
+       x = "Maximum temperature (C)", y = "Peak demand (GW)") +
+  theme_minimal()
+```
+
+The relationship is U-shaped (nonlinear): peak demand is lowest on mild days, rises on cold days because of heating, and rises more steeply on very hot days because of air conditioning. It is not a straight line, so a model that is linear in temperature will miss the curvature. The same shape appears for total daily demand in the lecture slides, which also show a lower band of points for weekends and holidays; that is why the day-of-week and holiday features are included.
+
+### Tuning boosting
+
+```{r}
+xgb_grid <- readRDS("results/xgb_grid.rds")
+xgb_grid |> knitr::kable(digits = 4)
+```
+
+The code tries $3 \times 2 \times 2 =$ **`r nrow(xgb_grid)` combinations** of depth, learning rate and number of rounds. The chosen combination has depth `r xgb_grid$depth[1]`, learning rate `r xgb_grid$eta[1]` and `r xgb_grid$rounds[1]` rounds (validation RMSE `r round(xgb_grid$val_rmse[1], 3)`). Deeper trees do worse. Averaged over the other settings, the validation RMSE is about 0.336 for depth 2, 0.348 for depth 4 and 0.367 for depth 6, and the best configuration uses the shallowest trees. With only one year of training data (about 365 days), deep trees overfit.
+
+### The horse race
+
+```{r}
+elec_acc1 <- readRDS("results/elec_acc1.rds")
+elec_acc1 |> knitr::kable(digits = 4)
+```
+
+The models rank as follows (best first): `r paste(elec_acc1$Model, collapse = " > ")`. Boosting is the most accurate (RMSE about 0.318), followed by the regression with temperature squared (0.337), the forest (0.341), the linear regression (0.489) and the seasonal random walk (0.862). The biggest improvement comes from allowing curvature in temperature: moving from the linear to the quadratic regression cuts the RMSE by about 31%. Boosting beats the quadratic regression by only about 6%. In class, the same five models and the same features were compared for *total* daily demand. It seems to follow the same pattern as the peak demand results.The lecture's explanation fits these results: a random forest averages many noisy, not-too-correlated trees, which is a form of forecast combination, and boosting adds many small trees that each correct the errors of the previous ones.
+
+### Days with record peaks in 2014
+
+```{r}
+elec_hot <- readRDS("results/elec_hot.rds")
+max(elec$Peak[year(elec$Date) <= 2013])
+elec_hot |> knitr::kable(digits = 3)
+```
+
+There are five such days (14–17 January and 28 January 2014), when the actual peak exceeded anything in the 2012–2013 training data. Compared with the actual peaks of 9.1 to 9.3 GW, the forest forecasts are far too low, 7.7 to 8.0 GW (errors of about 1.2 to 1.4 GW). Boosting is closer but still too low, 8.2 to 8.7 GW (errors of 0.4 to 1.1 GW). The quadratic regression instead overshoots on four of the days (forecasts of 9.7 to 10.9 GW, too high by 0.6 to 1.6 GW) and is almost exact on 28 January (9.219 vs. 9.216).
+
+As the lecture stresses, trees do not extrapolate: a tree's forecast is an average of training values of the target, so it can never go above the largest value in the training sample. Tree-based methods predict by averaging training observations in each leaf, so they can never forecast a value higher than the highest peaks they have seen. On a record-hot day, the forest and boosting forecasts level off below the new peak, while the regression with temperature squared extrapolates the upward curve. The extrapolation is not perfect, since it overshoots on most of these days, but over-forecasting costs extra standby capacity while under-forecasting risks blackouts. This matters to a grid operator because the extreme days are exactly where underestimating demand has the worst consequences, and the tree methods are least reliable there.
+
+### Feature engineering: yesterday's temperature
+
+```{r}
+elec_acc2 <- readRDS("results/elec_acc2.rds")
+elec_acc2 |> knitr::kable(digits = 4)
+```
+
+Adding yesterday's temperature cuts the quadratic regression's RMSE from 0.337 to 0.272, about 19%, and boosting's from 0.318 to 0.300, about 5.5%. The regression with the extra feature is now the best model overall, about 9% more accurate than boosting with the feature. Building a better feature (yesterday's temperature, which captures the heat-wave build-up) improved forecasts much more than switching to a fancier model. This is the lecture's point that the predictors you use often matter as much as, or more than, the model you choose. A simple regression with the right information beat the more flexible method, which had to learn the same relationship from limited data.
+
+## Forecasting Recessions
+
+```{r}
+rec_fc_3 <- readRDS("results/rec_fc_3.rds")
+rec_fc_12 <- readRDS("results/rec_fc_12.rds")
+scores <- readRDS("results/rec_scores.rds")
+```
+
+### Brier scores and AUC
+
+```{r}
+scores$h3 |> knitr::kable(digits = 4, caption = "h = 3 months")
+scores$h12 |> knitr::kable(digits = 4, caption = "h = 12 months")
+```
+
+At $h = 3$, the model with the lowest Brier score is **`r scores$h3$Model[which.min(scores$h3$Brier)]`**. At $h = 12$ it is **`r scores$h12$Model[which.min(scores$h12$Brier)]`**. The unemployment-change logit has the lowest Brier score at $h = 3$ (0.082 vs. 0.096 for the benchmark; AUC 0.88), while the term-spread logit is best at $h = 12$ (0.084 vs. 0.092; AUC 0.82). Each predictor fails at the other horizon: the term spread is worse than the benchmark at $h = 3$ (0.098), and the unemployment change is worse than the benchmark at $h = 12$ (0.094). The only model that beats the benchmark at both horizons is the logit with both predictors (0.085 and 0.086).
+
+The best predictor changes with the horizon for economic reasons. The change in unemployment describes the labor market right now. It rises when a recession is already starting, so it is informative at short horizons but says little about whether a recession will begin a year from now. The term spread reflects expectations and monetary policy: an inverted yield curve signals tight policy and expected weakness, but with a long and variable lag, so it works at longer horizons.
+
+### Random forest vs. logit
+
+The forest does not beat the logit models. At $h = 3$ its Brier score is 0.091 (AUC 0.82), worse than the unemployment logit (0.082) and the two-predictor logit (0.085). At $h = 12$ its Brier score of 0.094 is worse than the benchmark (0.092), and its AUC of 0.76 is below the term-spread logit's 0.82. There are very few recessions in the sample, which gives very few positive observations. The $h = 3$ forecasts cover 538 months with 57 recession months, which come from only about five distinct recessions:
+
+```{r}
+rec_fc_3 |> summarise(months = n(), recession_months = sum(y))
+```
+
+A flexible method like a random forest needs many examples of each outcome to learn a reliable pattern. With so few recession months, it overfits those episodes and produces noisy probabilities, while a logit with one or two predictors is a simple, stable model that estimates much less from the same data.
+
+### A closer look at the short horizon
+
+```{r}
+rec_fc_3 |>
+  ggplot(aes(target)) +
+  geom_area(aes(y = y), fill = "grey85") +
+  geom_line(aes(y = logit_unemp), color = "#D55E00") +
+  labs(title = "Probability of Recession in Three Months, Logit with Unemployment Change",
+       x = "Month being forecast", y = "Probability") +
+  theme_minimal()
+```
+
+The forecast mostly rises once a recession is already under way. In the months before the 1981, 1990, 2001 and 2008 recessions began, the probability stayed around 0.07 to 0.18, and it only reached about 0.2 around the start of each. For the 2020 recession, the forecast stayed at about 0.1 until the recession had started and jumped to 0.49 only in June 2020, after it began (a pandemic shock that no model could have foreseen). The forecast therefore confirms a downturn more than it predicts one. A policymaker who wants to prevent a recession would have little time to act, since policy works with lags and the warning arrives too late.
+
+```{r}
+roc_3 <- roc(rec_fc_3$y, rec_fc_3$logit_unemp, quiet = TRUE)
+plot(roc_3, legacy.axes = TRUE)
+
+calib_3 <- readRDS("results/calib_3.rds")
+calib_3 |> knitr::kable(digits = 3)
+```
+
+The AUC for this forecast is `r round(as.numeric(auc(roc_3)), 3)`. The forecasts are not well calibrated. In the lowest bin (0 to 0.1, 255 months) the average forecast is 0.069 but only 0.4% of those months were recessions, so the forecasts are too high. In the 0.1 to 0.2 bin (212 months) they are slightly too high (0.134 vs. 0.118). In the 0.2 to 0.4 bin (47 months) they are too low (0.278 vs. 0.447). In the top bin (above 0.4, 24 months) they are too high again (0.609 vs. 0.417), although that bin is small. The model separates high-risk from low-risk months reasonably well (AUC about 0.88) but does not give reliable probabilities.
+
+```{r}
+rates_3 <- readRDS("results/rates_3.rds")
+rates_3 |> knitr::kable(digits = 3)
+```
+
+The true positive rate is `r round(rates_3$TPR, 3)`: the share of actual recession months in which the forecast was above 25%, so the manufacturer cut back. The false positive rate is `r round(rates_3$FPR, 3)`: the share of non-recession months in which the forecast was above 25% anyway, so it cut back unnecessarily (a false alarm). With a 25% threshold, the manufacturer would catch only about half of the recession months while raising a false alarm in about 6% of the expansion months. If a missed recession is much more costly than a false alarm, the manufacturer should **lower** the threshold. A lower threshold catches more recessions (higher TPR) at the price of more false alarms (higher FPR), and when misses are costly, that trade is worth making.
+
+## Reflection
+
+Machine learning methods won some of the horse races but not all of them. The lasso beat the AR(1) for unemployment by about 11% and was significant, and boosting beat the other models for electricity peaks until a simple regression was given a better feature (yesterday's temperature), after which the regression won. Simple models won for recessions, where the logit models beat the random forest, and for housing starts, where ridge did badly and the lasso only matched the AR(1). The machine learning methods did well when there were many predictors or many observations, such as 121 series for unemployment and daily data for electricity. They struggled when the data were scarce, as with only about five recessions, and when they had to extrapolate beyond the training data, as with the record peak days. I would expect machine learning to be worth the extra effort in problems with many observations, many predictors, and strong nonlinearities or interactions that a simple model cannot capture. I think going forward, I learned a valuable lesson about the importance of choosing the right model for the right problem. As well going through my career if I need certain forecasts I will need to consider the data and the problem at hand to determine if a machine learning model is appropriate or if a simpler model will suffice.
