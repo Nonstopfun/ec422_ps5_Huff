@@ -1,3 +1,8 @@
+git_save <- function(msg) {
+  system2("git", "add .")
+  system2("git", c("commit", "-m", shQuote(msg)))
+  system2("git", "push")
+}
 
 library(tidyverse)
 library(fpp3)
@@ -140,8 +145,7 @@ saveRDS(bind_rows(pen_unrate, pen_houst), "results/penalized_race.rds")
 # =========================================================
 # Part 3: Trees, forests, boosting, peak electricity demand
 # =========================================================
-# 3.1a  (the first lines of this block were not visible in my copy of the
-#        assignment; compare with the assignment page and adjust if needed)
+# 3.1a
 elec <- vic_elec |>
   index_by(Date = as_date(Time)) |>
   summarise(Peak = max(Demand) / 1000,   # peak half-hourly demand (GW)
@@ -256,8 +260,7 @@ saveRDS(elec_acc2, "results/elec_acc2.rds")
 # =========================================================
 # Part 4: Recession forecasting
 # =========================================================
-# 4.1a  (set your key once in the Console: fredr_set_key("your key here"))
-# Run the download once; after data/recession_data.csv exists you can skip it.
+# 4.1a  set your key once
 if (!file.exists("data/recession_data.csv")) {
   ids <- c("USREC", "GS10", "TB3MS", "UNRATE")
   rec_raw <- map(ids, \(id) fredr(series_id = id) |>
